@@ -180,20 +180,91 @@ function Get-LatestESRVersion {
           - VersionRaw [string]          - original string including "esr" suffix, for URLs
     #>
 
-    $response = Invoke-RestMethod -Uri $ApiUrl -UseBasicParsing
+    function Convert-ToVersionInfo {
+        param(
+            [Parameter(Mandatory)]
+            [string]$RawVersion,
 
-    $rawVersion = $response.FIREFOX_ESR  # e.g. "128.15.0esr"
+            [Parameter(Mandatory)]
+            [string]$Source
+        )
 
-    if (-not $rawVersion) {
-        throw "API response did not contain the 'FIREFOX_ESR' field."
+        $versionString = $RawVersion.Trim().ToLower() -replace 'esr$', ''
+
+        try {
+            $parsedVersion = [System.Version]$versionString
+        }
+        catch {
+            return $null
+        }
+
+        return [PSCustomObject]@{
+            Version    = $parsedVersion
+            VersionRaw = $RawVersion.Trim()
+            Source     = $Source
+        }
     }
 
-    # Strip the "esr" suffix for [System.Version] parsing
-    $versionString = $rawVersion -replace 'esr$', ''
+    $candidates = @()
+
+    # Query API with explicit no-cache headers + cache-busting query parameter.
+    # Some enterprise proxies can otherwise serve stale version metadata.
+    $cacheBuster = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $apiUri = "$($ApiUrl)?ts=$cacheBuster"
+    $headers = @{
+        'Cache-Control' = 'no-cache, no-store, must-revalidate'
+        'Pragma'        = 'no-cache'
+        'Expires'       = '0'
+    }
+
+    $response = Invoke-RestMethod -Uri $apiUri -Headers $headers -UseBasicParsing
+
+    # Prefer ESR keys only (e.g. FIREFOX_ESR, FIREFOX_ESR115), then pick the highest semantic version.
+    foreach ($property in $response.PSObject.Properties) {
+        if ($property.Name -match '^FIREFOX_ESR(\d+)?$' -and $property.Value) {
+            $candidate = Convert-ToVersionInfo -RawVersion $property.Value -Source "Mozilla API ($($property.Name))"
+            if ($candidate) {
+                $candidates += $candidate
+            }
+        }
+    }
+
+    # Fallback source: download redirect endpoint usually points to latest ESR build folder.
+    try {
+        $redirectProbeUrl = "https://download.mozilla.org/?product=firefox-esr-latest-ssl&os=$Architecture&lang=$Language"
+
+        $request = [System.Net.HttpWebRequest]::Create($redirectProbeUrl)
+        $request.Method = 'HEAD'
+        $request.AllowAutoRedirect = $false
+        $request.Timeout = 15000
+
+        $redirectResponse = $request.GetResponse()
+        $redirectLocation = $redirectResponse.Headers['Location']
+        $redirectResponse.Close()
+
+        if ($redirectLocation -and $redirectLocation -match '/releases/([^/]+)/') {
+            $redirectRawVersion = $matches[1]
+            $redirectCandidate = Convert-ToVersionInfo -RawVersion $redirectRawVersion -Source 'download.mozilla.org redirect'
+            if ($redirectCandidate) {
+                $candidates += $redirectCandidate
+            }
+        }
+    }
+    catch {
+        # Non-fatal: API data may still be sufficient.
+    }
+
+    if (-not $candidates) {
+        throw "Could not determine latest ESR version from Mozilla endpoints."
+    }
+
+    $best = $candidates | Sort-Object -Property Version -Descending | Select-Object -First 1
+
+    Write-Log "Latest ESR source: $($best.Source)"
 
     return @{
-        Version    = [System.Version]$versionString
-        VersionRaw = $rawVersion
+        Version    = $best.Version
+        VersionRaw = $best.VersionRaw
     }
 }
 
