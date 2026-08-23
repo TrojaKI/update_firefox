@@ -138,3 +138,11 @@ param(
 - "Bei Fehler neu starten": Nein
 - "Aufgabe beenden wenn länger als": 1 Stunde
 
+## Wiki / Second Brain
+
+Projektwissen (Architektur, ADRs, Log, offene Fragen) liegt im Obsidian-Vault:
+`~/Documents/Obsidian/second_brain/02 Projects/RIT Firefox ESR Updater/`
+(`index.md` · `overview.md` · `architecture.md` · `decisions.md` · `log.md` · `open_questions.md`).
+Nach abgeschlossenen Arbeitsschritten dort `log.md` nachziehen (Skill `/log-obsidian`),
+neue Architektur-Entscheidungen als ADR in `decisions.md`.
+
